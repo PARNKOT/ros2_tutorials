@@ -1,0 +1,2 @@
+DOCKER_IMAGE_NAME="ros2_kilted_kaiju_noble"
+DOCKER_CONTAINER_NAME="ros2_kk_noble"
