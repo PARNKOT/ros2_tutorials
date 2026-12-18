@@ -3,19 +3,12 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
 // PCL
-#include <pcl/common/angles.h>
-#include <pcl/ModelCoefficients.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/point_types.h>
-#include <pcl/sample_consensus/method_types.h>
-#include <pcl/sample_consensus/model_types.h>
-#include <pcl/segmentation/sac_segmentation.h>
-#include <pcl/filters/extract_indices.h>
 #include <pcl/visualization/pcl_visualizer.h>
 
 // ROS2
@@ -25,6 +18,7 @@
 
 #include "types.hpp"
 #include "clustering.hpp"
+#include "ground_plane_segmenter.hpp"
 
 using namespace std::chrono_literals;
 
@@ -32,62 +26,6 @@ using namespace std::chrono_literals;
 class PointCloudCluster : public rclcpp::Node
 {
 private:
-  std::tuple<pcl::ModelCoefficients::Ptr, pcl::PointIndices::Ptr> PlaneSegmentation(const PclCloudType::Ptr cloud) {
-    pcl::ModelCoefficients::Ptr coefficients (new pcl::ModelCoefficients);
-    pcl::PointIndices::Ptr inliers (new pcl::PointIndices);
-    // Create the segmentation object
-    pcl::SACSegmentation<PclPointType> seg;
-    // Optional
-    seg.setOptimizeCoefficients (true);
-    // Mandatory
-    // seg.setModelType (pcl::SACMODEL_PLANE);
-    seg.setModelType(pcl::SACMODEL_PERPENDICULAR_PLANE);
-    seg.setMethodType (pcl::SAC_RANSAC);
-
-    // Допустимое отклонение от нормали по оси Z
-    seg.setAxis(Eigen::Vector3f(0.0f, 0.0f, 1.0f));
-    seg.setEpsAngle(pcl::deg2rad(15.0));
-
-    seg.setDistanceThreshold (0.1);
-
-    seg.setInputCloud(cloud);
-    seg.segment(*inliers, *coefficients);
-
-    if (coefficients->values.size() >= 4) {
-      RCLCPP_INFO(this->get_logger(), "Coefficients: %f, %f, %f, %f",
-                  coefficients->values[0],
-                  coefficients->values[1],
-                  coefficients->values[2],
-                  coefficients->values[3]);
-    }
-
-    return std::make_tuple(coefficients, inliers);
-  }
-
-  std::tuple<PclCloudType::Ptr, PclCloudType::Ptr> SplitCloud(const PclCloudType::Ptr cloud, const pcl::PointIndices::Ptr inliers) {
-    pcl::ExtractIndices<PclPointType> extract;
-    extract.setInputCloud(cloud);
-    extract.setIndices(inliers);
-
-    // Ground
-    PclCloudType::Ptr ground(
-      new PclCloudType
-    );
-
-    extract.setNegative(false);
-    extract.filter(*ground);
-
-    // Non-ground
-    PclCloudType::Ptr obstacles(
-      new PclCloudType
-    );
-
-    extract.setNegative(true);
-    extract.filter(*obstacles);
-
-    return std::make_tuple(ground, obstacles);
-  }
-
   void UpdateVisualization(const std::vector<cluster::Cluster>& clusters) {
     if (viewer_.wasStopped()) {
       return;
@@ -131,6 +69,7 @@ public:
   : Node("point_cloud_cluster"),
     cloud_(std::make_shared<PclCloudType>()),
     viewer_("Cloud Viewer"),
+    ground_segmenter_{10, 0.2},
     cluster_extractor_(0.4, 100, 20000)
   {
 
@@ -160,8 +99,12 @@ public:
           cloud_->points.emplace_back(x, y, z, 255, 0, 0);
         }
 
-        auto [coefficients, inliers] = PlaneSegmentation(cloud_);
-        auto [ground, obstacles] = SplitCloud(cloud_, inliers);
+        const auto [coefficients, ground_indices, obstacles] = ground_segmenter_.Segment(cloud_);
+        if (coefficients.values.size() >= 4) {
+          RCLCPP_INFO(get_logger(), "Coefficients: %f, %f, %f, %f",
+                      coefficients.values[0], coefficients.values[1],
+                      coefficients.values[2], coefficients.values[3]);
+        }
 
         std::vector<cluster::Cluster> clusters;
         if (!obstacles->empty()) {
@@ -170,7 +113,7 @@ public:
         RCLCPP_INFO(this->get_logger(), "Found clusters = %zu", clusters.size());
 
         // color
-        for (const auto& idx : inliers->indices) {
+        for (const auto& idx : ground_indices->indices) {
           auto& point = cloud_->points[idx];
           point.g = 255;
         }
@@ -200,6 +143,7 @@ private:
   pcl::visualization::PCLVisualizer viewer_;
   bool camera_initialized_ = false;
   bool frame_updated_ = false;
+  GroundPlaneSegmenter ground_segmenter_;
   cluster::ClusterExtractor cluster_extractor_;
   pcl::PCDWriter writer_;
 

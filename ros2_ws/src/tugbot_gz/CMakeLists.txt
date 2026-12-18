@@ -12,9 +12,11 @@ find_package(ament_cmake REQUIRED)
 # find_package(<dependency> REQUIRED)
 
 find_package(rclcpp REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_msgs REQUIRED)
@@ -25,9 +27,23 @@ add_library(tugbot_clustering STATIC src/clustering.cpp src/box3d.cpp)
 target_compile_features(tugbot_clustering PUBLIC cxx_std_17)
 target_link_libraries(tugbot_clustering PUBLIC pcl_common pcl_filters pcl_search pcl_segmentation)
 
+add_library(tugbot_ground_segmentation STATIC src/ground_plane_segmenter.cpp)
+target_compile_features(tugbot_ground_segmentation PUBLIC cxx_std_17)
+target_link_libraries(tugbot_ground_segmentation PUBLIC pcl_common pcl_filters pcl_segmentation)
+
+#add_library(tugbot_occupancy_grid STATIC src/occupancy_grid/occupancy_grid.cpp)
+#target_link_libraries(tugbot_occupancy_grid PUBLIC ${nav_msgs_TARGETS})
+
+add_executable(occupancy_grid_node src/occupancy_grid_node.cpp src/occupancy_grid/occupancy_grid.cpp)
+target_compile_features(occupancy_grid_node PRIVATE cxx_std_17)
+target_link_libraries(occupancy_grid_node PRIVATE
+  rclcpp::rclcpp ${rcl_interfaces_TARGETS} ${std_msgs_TARGETS}
+  ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS}
+  tf2::tf2 tf2_geometry_msgs::tf2_geometry_msgs tf2_ros::tf2_ros)
+
 add_executable(point_cloud_convert src/point_cloud_cluster.cpp)
 target_link_libraries(point_cloud_convert PRIVATE
-  tugbot_clustering rclcpp::rclcpp ${std_msgs_TARGETS} ${sensor_msgs_TARGETS}
+  tugbot_clustering tugbot_ground_segmentation rclcpp::rclcpp ${std_msgs_TARGETS} ${sensor_msgs_TARGETS}
   pcl_io pcl_visualization)
 
 add_executable(point_cloud_viewer src/point_cloud_viewer.cpp)
@@ -45,6 +61,7 @@ target_link_libraries(ground_truth_tf PRIVATE
 
 # install c++ executables
 install(TARGETS
+  occupancy_grid_node
   point_cloud_convert
   point_cloud_viewer
   ground_truth_tf
